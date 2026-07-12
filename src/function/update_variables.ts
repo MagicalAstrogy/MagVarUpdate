@@ -18,14 +18,14 @@ import {
     variable_events,
 } from '@/variable_def';
 import { parseString } from '@util/common';
+import JSON5 from 'json5';
+import { klona } from 'klona';
+import * as math from 'mathjs';
 import {
     cleanStructuredUpdate,
     findUpdateMarkupBlocks,
     scanUpdateMarkup,
 } from './update/structured_update';
-import JSON5 from 'json5';
-import { klona } from 'klona';
-import * as math from 'mathjs';
 
 /**
  * 只复制允许的数学函数和常量，并冻结为独立命名空间。
@@ -1687,6 +1687,7 @@ export async function handleVariablesInMessage(message_id: number) {
     if (!_.has(variables, 'stat_data')) {
         return;
     }
+    const swipe_id = SillyTavern.chat[chat_message.message_id]?.swipe_id ?? 0;
 
     await updateVariables(message_content, variables);
     const latest_chat_message = getChatMessages(message_id).at(-1) ?? chat_message;
@@ -1695,6 +1696,8 @@ export async function handleVariablesInMessage(message_id: number) {
         // BEFORE_MESSAGE_UPDATE so its listeners receive the newest available message text.
         const context: UpdateContext = {
             variables: variables,
+            message_id,
+            swipe_id,
             message_content: latest_chat_message.message,
         };
         await eventEmit(variable_events.BEFORE_MESSAGE_UPDATE, context);
