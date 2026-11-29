@@ -36,7 +36,7 @@ describe('onMessageReceived Pi source gate', () => {
 
         Object.assign((globalThis as any).SillyTavern, {
             name2: 'Assistant',
-            chat: [{}, {}],
+            chat: [{}, { mes: 'A sufficiently long reply' }],
             getCurrentChatId: jest.fn().mockReturnValue('pi-gate-chat'),
         });
         (globalThis as any).SillyTavern.ToolManager.isToolCallingSupported.mockReturnValue(false);
@@ -252,19 +252,13 @@ describe('onMessageReceived Pi source gate', () => {
 
         const update = '<UpdateVariable>_.set("health", 80);</UpdateVariable>';
         mockInvokeExtraModelWithStrategy.mockResolvedValueOnce(update);
-        jest.mocked(setChatMessages).mockImplementationOnce(async () => {
-            (globalThis as any).getChatMessages.mockReturnValue([
-                { message: `A sufficiently long reply\n\n${update}`, name: 'Assistant' },
-            ]);
-        });
         await onMessageReceived(1, { force: true });
 
         expect(mockInvokeExtraModelWithStrategy).toHaveBeenCalledTimes(2);
-        expect((globalThis as any).setChatMessages).toHaveBeenCalledWith(
-            [{ message_id: 1, message: `A sufficiently long reply\n\n${update}` }],
-            { refresh: 'none' }
+        expect(mockHandleVariablesInMessage).toHaveBeenCalledWith(
+            1,
+            expect.objectContaining({ result: update })
         );
-        expect(mockHandleVariablesInMessage).toHaveBeenCalledTimes(1);
         expect((globalThis as any).toastr.error).toHaveBeenCalledTimes(1);
     });
 
@@ -280,6 +274,6 @@ describe('onMessageReceived Pi source gate', () => {
 
         expect((globalThis as any).toastr.error).not.toHaveBeenCalled();
         expect((globalThis as any).setChatMessages).not.toHaveBeenCalled();
-        expect(mockHandleVariablesInMessage).toHaveBeenCalledWith(1);
+        expect(mockHandleVariablesInMessage).not.toHaveBeenCalled();
     });
 });

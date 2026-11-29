@@ -137,7 +137,7 @@ describe('onMessageReceived 请求闭包中的临时渲染监听', () => {
             ).toBe(false);
             pending.resolve(UPDATE_RESULT);
             await received;
-            expect(mockHandleVariables).toHaveBeenCalledWith(2);
+            expect(mockHandleVariables.mock.calls[0][0]).toBe(2);
         }
     );
 
@@ -165,6 +165,7 @@ describe('onMessageReceived 请求闭包中的临时渲染监听', () => {
     test('变量写回重入渲染时不会重复解析或等待自身', async () => {
         mockHandleVariables.mockImplementation(async message_id => {
             await emitRendered(message_id);
+            return undefined;
         });
         await onMessageReceived(2);
         await emitRendered();
@@ -215,11 +216,10 @@ describe('onMessageReceived 请求闭包中的临时渲染监听', () => {
     test('手动重试允许解析非末尾楼层', async () => {
         await onMessageReceived(1, { force: true });
         expect(mockInvoke).toHaveBeenCalledTimes(1);
-        expect(setChatMessages).toHaveBeenCalledWith(
-            [{ message_id: 1, message: MESSAGE_TEXT + '\n\n' + UPDATE_RESULT }],
-            { refresh: 'none' }
+        expect(mockHandleVariables).toHaveBeenCalledWith(
+            1,
+            expect.objectContaining({ result: UPDATE_RESULT })
         );
-        expect(mockHandleVariables).toHaveBeenCalledWith(1);
     });
 
     test.each(['编辑', '追加消息'] as const)(

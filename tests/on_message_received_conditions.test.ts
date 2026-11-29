@@ -25,7 +25,7 @@ describe('自动请求条件', () => {
         Object.assign(SillyTavern, {
             extensionSettings: {},
             name2: 'Assistant',
-            chat: [{}, {}],
+            chat: [{}, { mes: 'A sufficiently long reply' }],
             getCurrentChatId: jest.fn().mockReturnValue('conditions-chat'),
         });
         jest.mocked(getChatMessages).mockReturnValue([
@@ -125,7 +125,10 @@ describe('自动请求条件', () => {
         await onMessageReceived(1, { force: true });
 
         expect(mockInvoke).toHaveBeenCalledTimes(1);
-        expect(mockHandleVariables).toHaveBeenCalledWith(1);
+        expect(mockHandleVariables).toHaveBeenCalledWith(
+            1,
+            expect.objectContaining({ result: expect.any(String) })
+        );
     });
 
     test('随 AI 输出模式仍解析回复中的变量', async () => {

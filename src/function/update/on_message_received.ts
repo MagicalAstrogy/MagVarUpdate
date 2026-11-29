@@ -3,6 +3,7 @@ import { isFunctionCallingSupported } from '@/function/is_function_calling_suppo
 import { invokeExtraModelWithStrategy } from '@/function/update/invoke_extra_model';
 import { getPiRequestFailureToastMessage } from '@/function/update/pi/error_localization';
 import { isPiMultiproviderEnabled } from '@/function/update/pi/feature_flag';
+import { withRetryContext } from '@/function/update/retry_extra_model';
 import { handleVariablesInMessage } from '@/function/update_variables';
 import { tr } from '@/i18n';
 import { useDataStore } from '@/store';
@@ -53,7 +54,7 @@ export async function onMessageReceived(
             !isFunctionCallingSupported()) ||
         !(await isExtraModelSupported())
     ) {
-        if (!signal?.aborted && SillyTavern.getCurrentChatId() === chat_id) {
+        if (!force && !signal?.aborted && SillyTavern.getCurrentChatId() === chat_id) {
             await handleVariablesInMessage(message_id);
         }
         return;
@@ -98,20 +99,52 @@ export async function onMessageReceived(
     // MESSAGE_RECEIVED 中立即发起请求。Promise 与目标快照均属于本次调用的闭包。
     const request_source = store.settings.额外模型解析配置.模型来源;
     const request_response_format = store.settings.额外模型解析配置.应答格式;
-    const defer_until_rendered =
-        !force &&
-        request_response_format !== '工具调用' &&
-        store.settings.兼容性.额外模型解析非阻塞;
-    const result_promise = invokeExtraModelWithStrategy().catch(error => {
-        // 错误提示描述实际发起的请求，避免等待期间面板切换导致错误归类失真。
-        if (request_source === '更多') {
+    const request = () =>
+        invokeExtraModelWithStrategy().catch(error => {
+            // 错误提示描述实际发起的请求，避免等待期间面板切换导致错误归类失真。
+            if (request_source === '更多') {
+                toastr.error(
+                    getPiRequestFailureToastMessage(error, request_response_format),
+                    tr('runtime.extraModel.updateFailedTitle')
+                );
+            }
+            throw error;
+        });
+    function reportEmptyResult() {
+        if (request_source !== '更多') {
             toastr.error(
-                getPiRequestFailureToastMessage(error, request_response_format),
+                tr('runtime.extraModel.updateFailed'),
                 tr('runtime.extraModel.updateFailedTitle')
             );
         }
-        throw error;
-    });
+    }
+
+    if (force) {
+        const modified = await withRetryContext(message_id, async restore => {
+            const result = await request();
+            if (!isCurrentMessage()) return;
+            if (result === null) {
+                reportEmptyResult();
+                return;
+            }
+            return handleVariablesInMessage(message_id, { result, isCurrentMessage, restore });
+        });
+        if (modified !== undefined && isCurrentMessage()) {
+            toastr.info(
+                tr(
+                    modified
+                        ? 'runtime.button.extraModelParsingCompleted'
+                        : 'runtime.button.retryNoChanges'
+                ),
+                tr('runtime.button.extraModelRetryTitle')
+            );
+        }
+        return;
+    }
+
+    const defer_until_rendered =
+        request_response_format !== '工具调用' && store.settings.兼容性.额外模型解析非阻塞;
+    const result_promise = request();
     // 请求可能早于渲染失败；先登记拒绝处理，渲染回调仍从原 Promise 收到异常。
     void result_promise.catch(() => undefined);
 
@@ -128,11 +161,8 @@ export async function onMessageReceived(
             }
             const updated_content = latest_message.message.trimEnd() + '\n\n' + result;
             await setChatMessages([{ message_id, message: updated_content }], { refresh: 'none' });
-        } else if (request_source !== '更多') {
-            toastr.error(
-                tr('runtime.extraModel.updateFailed'),
-                tr('runtime.extraModel.updateFailedTitle')
-            );
+        } else {
+            reportEmptyResult();
         }
         if (isCurrentMessage()) {
             await handleVariablesInMessage(message_id);

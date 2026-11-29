@@ -479,63 +479,7 @@ export const buttons: Button[] = [
                 );
                 return;
             }
-            const last_msg = getLastMessageId();
-            const current_chatmsg = getChatMessages(last_msg).at(-1);
-            const current_chat_content = current_chatmsg?.message ?? '';
-            const begin_pos = current_chat_content.lastIndexOf('<UpdateVariable>');
-            if (begin_pos >= 0) {
-                //裁剪掉已有的变量更新块
-                const end_pos = current_chat_content.lastIndexOf('</UpdateVariable>');
-                let filtered_string = '';
-                if (end_pos === -1) {
-                    //没有找到，裁剪掉后面的所有内容
-                    filtered_string = current_chat_content.slice(0, begin_pos);
-                } else {
-                    //找到了，还需要拼接 </UpdateVariable> 后的内容
-                    filtered_string =
-                        current_chat_content.slice(0, begin_pos) +
-                        current_chat_content.slice(end_pos + 17);
-                }
-                //更新聊天记录
-                await setChatMessages(
-                    [
-                        {
-                            message_id: last_msg,
-                            message: filtered_string,
-                        },
-                    ],
-                    {
-                        refresh: 'none',
-                    }
-                );
-                //需要将当前楼层的变量重置为上一层的样子，才能保证在重试时发出的内容是对的。
-                //不能直接删除，因为世界书条目中会取当前楼层的变量。
-                const last_valid_msg = getLastValidMessageId(last_msg);
-                if (last_valid_msg !== -1) {
-                    const last_variable_data = klona(
-                        getVariables({
-                            type: 'message',
-                            message_id: last_valid_msg,
-                        })
-                    );
-                    //还原上一次更新的变量，如果有
-                    await updateVariablesWith(
-                        variables => {
-                            _.set(variables, `stat_data`, last_variable_data?.stat_data);
-                            _.set(variables, `delta_data`, last_variable_data?.delta_data);
-                            _.set(variables, `display_data`, last_variable_data?.display_data);
-                            _.set(variables, `schema`, last_variable_data?.schema);
-                            return variables;
-                        },
-                        { type: 'message', message_id: last_msg }
-                    );
-                }
-            }
-            await onMessageReceived(last_msg, { force: true });
-            toastr.info(
-                tr('runtime.button.extraModelParsingCompleted'),
-                tr('runtime.button.extraModelRetryTitle')
-            );
+            await onMessageReceived(getLastMessageId(), { force: true });
         },
     },
     {
