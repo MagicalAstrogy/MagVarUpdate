@@ -2,6 +2,7 @@ import { createEmptyGameData, loadInitVarData } from '@/function/initvar/variabl
 import { isExtraModelSupported } from '@/function/is_extra_model_supported';
 import { isFunctionCallingSupported } from '@/function/is_function_calling_supported';
 import { cleanUpMetadata, reconcileAndApplySchema } from '@/function/schema';
+import { findUpdateMarkupBlocks } from '@/function/update/structured_update';
 import { onMessageReceived } from '@/function/update/on_message_received';
 import { runIncrementalExtraModelRepair } from '@/function/update/incremental_repair';
 import { isPiMultiproviderEnabled } from '@/function/update/pi/feature_flag';
@@ -140,6 +141,17 @@ interface Button {
     label_key: MessageKey;
     function: (() => void) | (() => Promise<void>);
     is_legacy?: boolean;
+}
+
+const retrying = new WeakSet<SillyTavern.ChatMessage>();
+const promptFields = ['stat_data', 'delta_data', 'display_data', 'schema'] as const;
+const mvuFields = [...promptFields, 'initialized_lorebooks'] as const;
+function replaceMvuFields(
+    current: Record<string, any>,
+    source: Record<string, any>,
+    fields: readonly string[] = mvuFields
+) {
+    return { ..._.omit(current, fields), ..._.pick(source, fields) };
 }
 
 export const buttons: Button[] = [
@@ -479,7 +491,90 @@ export const buttons: Button[] = [
                 );
                 return;
             }
-            await onMessageReceived(getLastMessageId(), { force: true });
+            const id = getLastMessageId();
+            const floor = SillyTavern.chat[id];
+            if (!floor || retrying.has(floor)) return;
+            const chatId = SillyTavern.getCurrentChatId();
+            const swipe = floor.swipe_id ?? 0;
+            const original = floor.mes;
+            const block = findUpdateMarkupBlocks(original, 'update').at(-1);
+            const filtered = block
+                ? original.slice(0, block.start) + original.slice(block.end)
+                : original;
+            const previous = getLastValidVariable(id);
+            const originalSlots = floor.variables;
+            const originalData = originalSlots?.[swipe];
+            const saved = getVariables({ type: 'message', message_id: id });
+            const metadata = SillyTavern.chatMetadata;
+            const savedChat = store.effective_settings.兼容性.更新到聊天变量
+                ? getVariables({ type: 'chat' })
+                : undefined;
+            let append: { text: string; result: string } | undefined;
+            let applied = false;
+            retrying.add(floor);
+            try {
+                if (block) {
+                    // 世界书构建提示词时会读取本楼正文和变量。
+                    const data = previous ? replaceMvuFields(saved, previous, promptFields) : saved;
+                    await setChatMessages([{ message_id: id, message: filtered, data }], {
+                        refresh: 'none',
+                    });
+                }
+                if (SillyTavern.chat[id] !== floor || (floor.swipe_id ?? 0) !== swipe) return;
+                await onMessageReceived(id, {
+                    force: true,
+                    beforeAppend: (text, result) => {
+                        append = { text, result };
+                    },
+                });
+                applied =
+                    !!append &&
+                    !!previous &&
+                    !_.isEqual(floor.variables?.[swipe]?.stat_data, previous?.stat_data);
+            } finally {
+                retrying.delete(floor);
+                if (!applied && (block || append)) {
+                    const selected = (floor.swipe_id ?? 0) === swipe;
+                    let text = (selected ? floor.mes : floor.swipes?.[swipe]) ?? filtered;
+                    if (append) {
+                        const candidate = append.text.trimEnd() + '\n\n' + append.result;
+                        text = text.startsWith(candidate)
+                            ? append.text +
+                              text
+                                  .slice(candidate.length)
+                                  .replace(/^\n\n<StatusPlaceHolderImpl\/>/, '')
+                            : append.text;
+                    }
+                    if (block) {
+                        const removed = original.slice(block.start, block.end);
+                        text = text.startsWith(filtered)
+                            ? original + text.slice(filtered.length)
+                            : text + removed;
+                    }
+                    if (selected) floor.mes = text;
+                    if (floor.swipes) floor.swipes[swipe] = text;
+                    const slots = floor.variables;
+                    if (slots) {
+                        const data = replaceMvuFields(slots[swipe] ?? {}, saved);
+                        if (originalData || !_.isEmpty(data)) slots[swipe] = data;
+                        else delete slots[swipe];
+                        if (!originalSlots && !Object.keys(slots).length) delete floor.variables;
+                    }
+                    if (append && savedChat)
+                        metadata.variables = replaceMvuFields(metadata.variables ?? {}, savedChat);
+                    if (
+                        SillyTavern.getCurrentChatId() === chatId &&
+                        SillyTavern.chat[id] === floor
+                    ) {
+                        await setChatMessages([{ message_id: id }], { refresh: 'affected' });
+                    }
+                }
+            }
+            if (applied)
+                toastr.info(
+                    tr('runtime.button.extraModelParsingCompleted'),
+                    tr('runtime.button.extraModelRetryTitle')
+                );
         },
     },
     {

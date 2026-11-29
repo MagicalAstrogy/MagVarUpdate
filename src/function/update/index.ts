@@ -18,9 +18,7 @@ export function initResponse() {
     const throttled_receive = _.throttle(receive, 3000, { trailing: false });
     const stop_list: Array<() => void> = [];
     stop_list.push(
-        controlledStoppableEventOn(tavern_events.MESSAGE_SENT, message_id =>
-            handleVariablesInMessage(message_id)
-        )
+        controlledStoppableEventOn(tavern_events.MESSAGE_SENT, handleVariablesInMessage)
     );
     stop_list.push(
         controlledStoppableEventOn(

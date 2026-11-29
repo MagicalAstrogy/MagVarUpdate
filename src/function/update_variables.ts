@@ -1668,21 +1668,14 @@ export async function updateVariables(
     return is_modified;
 }
 
-interface RetryUpdate {
-    result: string;
-    isCurrentMessage: () => boolean;
-    restore: () => void;
-}
-
-/** 读取本条消息并建立或更新变量快照。手动重试仅提交产生实际变量变更的候选正文。 */
-export async function handleVariablesInMessage(message_id: number, retry?: RetryUpdate) {
+/** 读取本条消息并建立或更新变量快照。 */
+export async function handleVariablesInMessage(message_id: number) {
     const chat_message = getChatMessages(message_id).at(-1);
     if (!chat_message) {
         return;
     }
 
-    const contentFor = (text: string) => (retry ? text.trimEnd() + '\n\n' + retry.result : text);
-    const message_content = contentFor(chat_message.message);
+    const message_content = chat_message.message;
 
     if (chat_message.role === 'assistant' && message_content.length < 5) {
         return;
@@ -1695,18 +1688,14 @@ export async function handleVariablesInMessage(message_id: number, retry?: Retry
         return;
     }
 
-    const retry_baseline = retry ? klona(variables.stat_data) : undefined;
     await updateVariables(message_content, variables);
-    if (retry && !retry.isCurrentMessage()) return;
     const latest_chat_message = getChatMessages(message_id).at(-1) ?? chat_message;
-    let new_message_content: string | undefined;
     if (latest_chat_message.role !== 'user') {
-        const latest_content = contentFor(latest_chat_message.message);
         // updateVariables() emits events and awaits their listeners. Re-read immediately before
         // BEFORE_MESSAGE_UPDATE so its listeners receive the newest available message text.
         const context: UpdateContext = {
             variables: variables,
-            message_content: latest_content,
+            message_content: latest_chat_message.message,
         };
         await eventEmit(variable_events.BEFORE_MESSAGE_UPDATE, context);
 
@@ -1715,14 +1704,12 @@ export async function handleVariablesInMessage(message_id: number, retry?: Retry
         // was handed, MVU's own edits are applied to the message as it is NOW, read in the same
         // synchronous step as the write, so nothing written meanwhile is reverted. A listener that did
         // change it keeps the documented contract: its version is what gets written.
-        if (retry && !retry.isCurrentMessage()) return;
-        const listener_edited = context.message_content !== latest_content;
+        const listener_edited = context.message_content !== latest_chat_message.message;
         const current_message = (getChatMessages(message_id).at(-1) ?? latest_chat_message).message;
-        const current_content = contentFor(current_message);
         const overwrites_edit =
             listener_edited &&
             current_message !== latest_chat_message.message &&
-            context.message_content !== current_content;
+            context.message_content !== current_message;
         if (overwrites_edit) {
             toastr.warning(
                 tr('runtime.variableUpdate.messageOverwritten', { messageId: message_id }),
@@ -1730,7 +1717,7 @@ export async function handleVariablesInMessage(message_id: number, retry?: Retry
                 { timeOut: 10000 }
             );
         }
-        new_message_content = listener_edited ? context.message_content : current_content;
+        let new_message_content = listener_edited ? context.message_content : current_message;
         if (!new_message_content.includes('<StatusPlaceHolderImpl/>')) {
             new_message_content += '\n\n<StatusPlaceHolderImpl/>';
         }
@@ -1743,7 +1730,7 @@ export async function handleVariablesInMessage(message_id: number, retry?: Retry
 
         // Persist event-driven text changes before awaiting any variable writes. Do not include a
         // message field when the text is unchanged, since setChatMessages replaces the whole text.
-        if (!retry && new_message_content !== current_message) {
+        if (new_message_content !== current_message) {
             await setChatMessages([{ message_id: message_id, message: new_message_content }], {
                 refresh: 'none',
             });
@@ -1769,32 +1756,14 @@ export async function handleVariablesInMessage(message_id: number, retry?: Retry
         }
         return data;
     };
-    if (retry) {
-        // 重试的正文和楼层变量在同一次写入中提交，新的更新块在此之前只存在于候选正文中。
-        // BEFORE_MESSAGE_UPDATE 也可以修正变量，以所有监听执行后的状态判断是否需要提交。
-        if (_.isEqual(variables.stat_data, retry_baseline)) return false;
-        retry.restore();
-        await setChatMessages(
-            [
-                {
-                    message_id,
-                    message: new_message_content ?? contentFor(latest_chat_message.message),
-                    data: updater(getVariables({ type: 'message', message_id })),
-                },
-            ],
-            { refresh: 'none' }
-        );
-        if (!retry.isCurrentMessage()) return true;
-    }
     if (settings.兼容性.更新到聊天变量) {
         await updateVariablesWith(updater, { type: 'chat' });
     }
-    if (!retry) await updateVariablesWith(updater, { type: 'message', message_id: message_id });
+    await updateVariablesWith(updater, { type: 'message', message_id: message_id });
 
-    if ((!retry || retry.isCurrentMessage()) && latest_chat_message.role !== 'user') {
+    if (latest_chat_message.role !== 'user') {
         await setChatMessages([{ message_id: message_id }], {
             refresh: 'affected',
         });
     }
-    return retry ? true : undefined;
 }

@@ -150,10 +150,6 @@ export const runtimeMessages = defineMessages({
         'zh-CN': '解析完成',
         en: 'Parsing completed',
     },
-    'runtime.button.retryNoChanges': {
-        'zh-CN': '重试未产生实际变量变更，已保留本楼原有内容',
-        en: 'The retry made no variable changes. The original floor was preserved.',
-    },
     'runtime.incrementalRepair.title': {
         'zh-CN': '[MVU]增量校正变量',
         en: '[MVU] Incremental variable repair',
