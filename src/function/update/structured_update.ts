@@ -83,8 +83,12 @@ export function scanUpdateMarkup(input: string) {
                 .slice(i)
                 .match(/^<(\/?)\s*(think|thinking|reasoning|analysis|analyze)\b[^>]*>/i);
             if (tag) {
-                if (tag[1] && tag[2].toLowerCase() === ignored.at(-1)) ignored.pop();
-                else if (!tag[1]) ignored.push(tag[2].toLowerCase());
+                const name = tag[2].toLowerCase();
+                if (tag[1]) {
+                    // 闭合到最近的同名标签，同时结束内部未闭合的思考标签。
+                    const opening = ignored.lastIndexOf(name);
+                    if (opening >= 0) ignored.length = opening;
+                } else ignored.push(name);
                 mask(i, i + tag[0].length, true);
                 i += tag[0].length - 1;
                 if (!ignored.length) pendingData = true;

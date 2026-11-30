@@ -90,6 +90,22 @@ export function registerJsonPatchTests(): void {
 
     // MVU 扩展场景：检查更新标签提取及命令执行的兼容行为。
     describe('JsonPatchMiscTest', () => {
+        it('thinking 内的 Analysis 未闭合时仍提取思考区之后的补丁', () => {
+            const message = [
+                '<thinking>先想想 <Analysis> 和 <JSONPatch> 里要写什么。',
+                '<JSONPatch>[{"op":"replace","path":"/时间/分钟","value":99}]</JSONPatch>',
+                '</thinking>',
+                '<UpdateVariable>',
+                '<Analysis>过去了五分钟。</Analysis>',
+                '<JSONPatch>[{"op":"replace","path":"/时间/分钟","value":45}]</JSONPatch>',
+                '</UpdateVariable>',
+            ].join('\n');
+
+            expect(extractCommands(message)).toMatchObject([
+                { type: 'set', args: ['["时间"]["分钟"]', '45'] },
+            ]);
+        });
+
         // 多标签提取：忽略思考内容中的干扰，选择正确更新块。
         describe('含有多个标签的场合', () => {
             it('思考链测试', () => {
