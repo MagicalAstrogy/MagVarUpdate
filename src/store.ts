@@ -318,6 +318,7 @@ const NewSettings = z
         兼容性: z
             .object({
                 更新到聊天变量: z.boolean().default(false),
+                强制使用推荐的世界书全局设置: z.boolean().default(true),
                 显示老旧功能: z.boolean().default(false),
                 额外模型解析非阻塞: z.boolean().default(false),
                 sendas不视为user消息: z.boolean().optional(),

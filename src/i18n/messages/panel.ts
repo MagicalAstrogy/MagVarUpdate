@@ -70,6 +70,14 @@ export const panelMessages = defineMessages({
             '启用后，所有变量更新结果也会输出到聊天变量中。如果部分老角色卡无法正常游玩，可以开启这个开关。',
         en: 'When enabled, every variable update is also written to chat variables. Enable this if some older character cards do not work correctly.',
     },
+    'panel.compatibility.forceLorebookSettings': {
+        'zh-CN': '强制使用推荐的世界书全局设置',
+        en: 'Enforce recommended global lorebook settings',
+    },
+    'panel.compatibility.forceLorebookSettingsHelp': {
+        'zh-CN': '开启时应用推荐设置。关闭开关或卸载 MVU 时，恢复开启前的设置。',
+        en: 'Applies the recommended settings while enabled. Turning this off or unloading MVU restores your previous settings.',
+    },
     'panel.compatibility.showLegacy': {
         'zh-CN': '显示老旧功能',
         en: 'Show legacy features',

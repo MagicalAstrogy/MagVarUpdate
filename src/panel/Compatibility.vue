@@ -10,6 +10,11 @@
                 />
             </Checkbox>
 
+            <Checkbox v-model="store.settings.兼容性.强制使用推荐的世界书全局设置">
+                <span>{{ t('panel.compatibility.forceLorebookSettings') }}</span>
+                <HelpIcon :help="t('panel.compatibility.forceLorebookSettingsHelp')" />
+            </Checkbox>
+
             <Checkbox v-model="store.settings.兼容性.显示老旧功能">
                 <span>{{ t('panel.compatibility.showLegacy') }}</span>
             </Checkbox>

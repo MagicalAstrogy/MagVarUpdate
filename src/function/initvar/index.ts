@@ -1,6 +1,7 @@
 import { initCheck } from '@/function/initvar/variable_init';
 import { useDataStore } from '@/store';
 import { controlledStoppableEventOn } from '@/util';
+import { watch } from 'vue';
 
 export async function initInitvar() {
     const stop_list: Array<() => void> = [];
@@ -12,8 +13,15 @@ export async function initInitvar() {
     stop_list.push(controlledStoppableEventOn(tavern_events.GENERATION_STARTED, initCheck));
     stop_list.push(controlledStoppableEventOn(tavern_events.MESSAGE_SENT, initCheck));
 
-    // 更新 lorebook 设置为推荐配置
-    stop_list.push(updateLorebookSettings());
+    stop_list.push(
+        watch(
+            () => store.should_enable && store.settings.兼容性.强制使用推荐的世界书全局设置,
+            (enabled, _previous, onCleanup) => {
+                if (enabled) onCleanup(updateLorebookSettings());
+            },
+            { immediate: true }
+        )
+    );
 
     return () => {
         stop_list.forEach(stop => stop());
@@ -41,8 +49,8 @@ export function updateLorebookSettings() {
         use_group_scoring: false,
         overflow_alert: false,
     };
-    const settings = getLorebookSettings();
-    if (!_.isEqual(_.merge({}, settings, dst_setting), settings)) {
+    const settings = _.pick(getLorebookSettings(), Object.keys(dst_setting));
+    if (!_.isEqual(settings, dst_setting)) {
         setLorebookSettings(dst_setting);
     }
     return () => {
