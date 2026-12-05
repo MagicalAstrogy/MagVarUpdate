@@ -900,6 +900,83 @@ export function registerFunctionTests({ mvuZod = false }: FunctionTestOptions = 
             ).toBeLessThan((globalThis as any).setChatMessages.mock.invocationCallOrder[0]);
         });
 
+        nativeTest('BEFORE_MESSAGE_UPDATE 应提供当前楼层号与 swipe 号', async () => {
+            useDataStore().settings.兼容性.更新到聊天变量 = false;
+
+            const message = '第二楼的回复\n\n<StatusPlaceHolderImpl/>';
+            (globalThis as any).getChatMessages = jest
+                .fn()
+                .mockReturnValue([{ message_id: 2, message: message, role: 'assistant' }]);
+            (globalThis as any).SillyTavern = {
+                chat: [
+                    {
+                        swipe_id: 0,
+                        variables: [
+                            {
+                                stat_data: { health: 100 },
+                                display_data: {},
+                                delta_data: {},
+                                schema: mockSchema,
+                            },
+                        ],
+                    },
+                    { swipe_id: 0, variables: [{}] },
+                    { swipe_id: 2, variables: [{}, {}, {}] },
+                ],
+            };
+
+            const listener = jest.fn();
+            (globalThis as any).eventOn(variable_events.BEFORE_MESSAGE_UPDATE, listener);
+
+            await handleVariablesInMessage(2);
+
+            expect(listener).toHaveBeenCalledTimes(1);
+            expect(listener).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    message_id: 2,
+                    swipe_id: 2,
+                    message_content: message,
+                })
+            );
+        });
+
+        nativeTest(
+            '楼层缺少 swipe_id 时 BEFORE_MESSAGE_UPDATE 的 swipe_id 应回退为 0',
+            async () => {
+                useDataStore().settings.兼容性.更新到聊天变量 = false;
+
+                const message = '没有 swipe_id 的回复\n\n<StatusPlaceHolderImpl/>';
+                (globalThis as any).getChatMessages = jest
+                    .fn()
+                    .mockReturnValue([{ message_id: 1, message: message, role: 'assistant' }]);
+                (globalThis as any).SillyTavern = {
+                    chat: [
+                        {
+                            swipe_id: 0,
+                            variables: [
+                                {
+                                    stat_data: { health: 100 },
+                                    display_data: {},
+                                    delta_data: {},
+                                    schema: mockSchema,
+                                },
+                            ],
+                        },
+                        { variables: [{}] },
+                    ],
+                };
+
+                const listener = jest.fn();
+                (globalThis as any).eventOn(variable_events.BEFORE_MESSAGE_UPDATE, listener);
+
+                await handleVariablesInMessage(1);
+
+                expect(listener).toHaveBeenCalledWith(
+                    expect.objectContaining({ message_id: 1, swipe_id: 0 })
+                );
+            }
+        );
+
         // Another extension edits the message while a BEFORE_MESSAGE_UPDATE listener is still awaited.
         // setChatMessages replaces the whole text, so writing the text the listeners were handed would
         // silently revert that edit.
