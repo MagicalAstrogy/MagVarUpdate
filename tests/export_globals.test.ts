@@ -5,6 +5,7 @@ import { initGlobals as exportGlobals } from '@/function/global';
 import { updateVariable, updateVariables } from '@/function/update_variables';
 import { variable_events } from '@/variable_def';
 import { loadInitVarData } from '@/function/initvar/variable_init';
+import { invokeExtraModelWithStrategy } from '@/function/update/invoke_extra_model';
 import _ from 'lodash';
 import { useDataStore } from '@/store';
 
@@ -19,6 +20,13 @@ jest.mock('@/function/initvar/variable_init', () => ({
     loadInitVarData: jest.fn(),
 }));
 
+jest.mock('@/function/update/invoke_extra_model', () => ({
+    invokeExtraModelWithStrategy: jest.fn(),
+}));
+
+const mockInvokeExtraModelWithStrategy = invokeExtraModelWithStrategy as jest.MockedFunction<
+    typeof invokeExtraModelWithStrategy
+>;
 const mockUpdateVariables = updateVariables as jest.MockedFunction<typeof updateVariables>;
 const mockUpdateVariable = updateVariable as jest.MockedFunction<typeof updateVariable>;
 const mockLoadInitVarData = loadInitVarData as jest.MockedFunction<typeof loadInitVarData>;
@@ -112,6 +120,8 @@ describe('exportGlobals', () => {
             expect(mvu).toHaveProperty('setMvuVariable');
             expect(mvu).toHaveProperty('getMvuVariable');
             expect(mvu).toHaveProperty('getRecordFromMvuData');
+            expect(mvu).toHaveProperty('isDuringExtraAnalysis');
+            expect(mvu).toHaveProperty('invokeExtraModelWithStrategy');
         });
 
         test('events property should contain correct event names', () => {
@@ -401,6 +411,64 @@ describe('exportGlobals', () => {
             const result = mvu.getRecordFromMvuData(mockMvuData, 'delta');
 
             expect(result).toBe(mockMvuData.delta_data);
+        });
+    });
+
+    // 额外模型调用：公开接口原样转交选项，并透传结果、空结果和错误。
+    describe('invokeExtraModelWithStrategy', () => {
+        test('should default to empty options when called without arguments', async () => {
+            mockInvokeExtraModelWithStrategy.mockResolvedValue("_.set('health', 90);");
+
+            exportGlobals();
+            const mvu = global.window.Mvu;
+
+            const result = await mvu.invokeExtraModelWithStrategy();
+
+            expect(mockInvokeExtraModelWithStrategy).toHaveBeenCalledTimes(1);
+            expect(mockInvokeExtraModelWithStrategy).toHaveBeenCalledWith({});
+            expect(result).toBe("_.set('health', 90);");
+        });
+
+        test('should forward all options unchanged', async () => {
+            mockInvokeExtraModelWithStrategy.mockResolvedValue('summary');
+            const validate_result = jest.fn((result: string) => result);
+            const options = {
+                task: 'custom task',
+                task_suffix: 'extra constraint',
+                user_input: 'go',
+                validate_result,
+            };
+
+            exportGlobals();
+            const mvu = global.window.Mvu;
+
+            const result = await mvu.invokeExtraModelWithStrategy(options);
+
+            expect(mockInvokeExtraModelWithStrategy).toHaveBeenCalledWith(options);
+            const forwarded = mockInvokeExtraModelWithStrategy.mock.calls[0][0]!;
+            expect(forwarded.validate_result).toBe(validate_result);
+            expect(result).toBe('summary');
+        });
+
+        test('should return null when the strategy yields no accepted result', async () => {
+            mockInvokeExtraModelWithStrategy.mockResolvedValue(null);
+
+            exportGlobals();
+            const mvu = global.window.Mvu;
+
+            await expect(
+                mvu.invokeExtraModelWithStrategy({ task_suffix: 'x' })
+            ).resolves.toBeNull();
+        });
+
+        test('should propagate errors thrown by the strategy', async () => {
+            const error = new Error('pi preflight failed');
+            mockInvokeExtraModelWithStrategy.mockRejectedValue(error);
+
+            exportGlobals();
+            const mvu = global.window.Mvu;
+
+            await expect(mvu.invokeExtraModelWithStrategy()).rejects.toBe(error);
         });
     });
 
