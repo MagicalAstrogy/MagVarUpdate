@@ -1,4 +1,8 @@
 import { loadInitVarData } from '@/function/initvar/variable_init';
+import {
+    ExtraModelInvocationOptions,
+    invokeExtraModelWithStrategy,
+} from '@/function/update/invoke_extra_model';
 import { updateVariable, updateVariables } from '@/function/update_variables';
 import { isValueWithDescription, MvuData, variable_events } from '@/variable_def';
 import { watch } from 'vue';
@@ -39,9 +43,9 @@ function createMvu() {
          *   - `script_id?:string`: 当 `type` 为 `'script'` 时, 该参数指定要获取的脚本 ID; 如果在脚本内调用, 则你可以用 `getScriptId()` 获取该脚本 ID
          *
          * @example
-         * // 修改络络好感度为 30
+         * // 修改神乐光好感度为 30
          * const mvu_data = Mvu.getMvuData({ type: 'message', message_id: 'latest' });
-         * _.set(mvu_data, 'stat_data.角色.络络.好感度', 30);
+         * _.set(mvu_data, 'stat_data.角色.神乐光.好感度', 30);
          * await Mvu.replaceMvuData(mvu_data, { type: 'message', message_id: 'latest' });
          */
         replaceMvuData: function (mvu_data: MvuData, options: VariableOption) {
@@ -58,9 +62,9 @@ function createMvu() {
          * @returns 如果有变量被更新则返回新的 MvuData, 否则返回 `undefined`
          *
          * @example
-         * // 修改络络好感度为 30
+         * // 修改神乐光好感度为 30
          * const old_data = Mvu.getMvuData({ type: 'message', message_id: 'latest' });
-         * const new_data = await Mvu.parseMessage("_.set('角色.络络.好感度', 30); // 强制修改", old_data);
+         * const new_data = await Mvu.parseMessage("_.set('角色.神乐光.好感度', 30); // 强制修改", old_data);
          * await Mvu.replaceMvuData(new_data, { type: 'message', message_id: 'latest' });
          */
         parseMessage: async function (
@@ -158,6 +162,56 @@ function createMvu() {
          * @brief 返回当前轮次是否属于额外模型解析轮次。
          */
         isDuringExtraAnalysis: () => useDataStore().runtimes.is_during_extra_analysis,
+
+        /**
+         * 按照 MVU 设置中的额外模型解析配置 (模型来源、串行/并发策略、重试次数等) 调用额外模型, 并返回首个被接受的回复
+         *
+         * 同一时间只允许一次额外模型解析; 如果已有解析正在进行, 会直接返回 `null`
+         *
+         * @param options 可选选项
+         *   - `task?:string`: 任务提示词; 默认使用内置的变量更新任务
+         *   - `task_suffix?:string`: 在末尾追加约束任务的提示词, 如 `'本次只允许更新 `角色.神乐光` 下的变量。'`
+         *   - `user_input?:string`: 替换发给额外模型的简短用户提示
+         *   - `validate_result?:(result:string)=>string|Promise<string>`: 校验回复是否正确, 如果失败则按配置策略重试; 默认是校验 AI 返回的是不是变量更新块
+         *
+         * @returns 首个被接受的回复文本 (默认情况下为变量更新块); 已有解析正在进行、被手动取消或所有尝试均失败时返回 `null`
+         *
+         * @throws Pi 来源下预检失败、不可重试错误或尝试耗尽后的最后一次错误
+         *
+         * @example
+         * // 使用内置更新任务让额外模型生成变量更新块, 并应用到最新楼层
+         * const update_block = await Mvu.invokeExtraModelWithStrategy();
+         * if (update_block !== null) {
+         *     const old_data = Mvu.getMvuData({ type: 'message', message_id: 'latest' });
+         *     const new_data = await Mvu.parseMessage(update_block, old_data);
+         *     await Mvu.replaceMvuData(new_data, { type: 'message', message_id: 'latest' });
+         * }
+         *
+         * @example
+         * // 在内置更新任务后追加额外约束
+         * const update_block = await Mvu.invokeExtraModelWithStrategy({
+         *     task_suffix: '本次只允许更新 `角色.神乐光` 下的变量。',
+         * });
+         *
+         * @example
+         * // 自定义任务并自行校验回复; 例如, 利用 MVU 已经配置好的额外模型进行剧情总结
+         * const summary = await Mvu.invokeExtraModelWithStrategy({
+         *     task: '请用一句话总结最近一轮剧情, 并用 <summary></summary> 包裹。',
+         *     user_input: '请开始总结。',
+         *     validate_result: result => {
+         *         const matched = result.match(/<summary>([\s\S]*?)<\/summary>/);
+         *         if (!matched) {
+         *             throw new Error('回复中缺少 <summary> 标签');
+         *         }
+         *         return matched[1].trim();
+         *     },
+         * });
+         */
+        invokeExtraModelWithStrategy: function (
+            options: ExtraModelInvocationOptions = {}
+        ): Promise<string | null> {
+            return invokeExtraModelWithStrategy(options);
+        },
     };
     return mvu;
 }
