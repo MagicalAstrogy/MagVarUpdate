@@ -15,6 +15,19 @@ export interface UpdateMarkupBlock {
     discarded?: boolean;
 }
 
+/** 思考区内只配对同一行中等长的反引号串。未配对时只跳过开头的反引号。 */
+function skipReasoningInlineCode(input: string, start: number): number {
+    const boundary = /`+|[\r\n]/g;
+    boundary.lastIndex = start;
+    const opening = boundary.exec(input)![0];
+    let match;
+    while ((match = boundary.exec(input))) {
+        if (match[0] === opening) return boundary.lastIndex;
+        if (match[0][0] !== '`') break;
+    }
+    return start + opening.length;
+}
+
 /**
  * 扫描更新标签，同时屏蔽思考区和结构化数据中的标签字面量。
  * 所有偏移均对应原始 UTF-16 字符串；扫描只生成视图，不改写原始负载。
@@ -79,6 +92,12 @@ export function scanUpdateMarkup(input: string) {
         if (char === '\n') lineStart = i + 1;
         // 用栈跟踪嵌套思考标签；其中的补丁示例不能成为实际更新块。
         if (ignored.length) {
+            if (char === '`') {
+                const end = skipReasoningInlineCode(input, i);
+                mask(i, end, true);
+                i = end - 1;
+                continue;
+            }
             const tag = input
                 .slice(i)
                 .match(/^<(\/?)\s*(think|thinking|reasoning|analysis|analyze)\b[^>]*>/i);
