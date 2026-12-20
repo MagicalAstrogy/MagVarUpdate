@@ -90,6 +90,59 @@ export function registerJsonPatchTests(): void {
 
     // MVU 扩展场景：检查更新标签提取及命令执行的兼容行为。
     describe('JsonPatchMiscTest', () => {
+        it.each([
+            ['行内引用同名开始标签', '本轮按格式输出 `<thinking>`，正文写在后面。'],
+            ['行内引用结束标签', '思考结束时输出 `</thinking>`。'],
+            ['双反引号中包含单反引号', '示例 ``使用 ` 和 <thinking> 标签``。'],
+            ['真实嵌套同名标签', '<thinking>内层思考</thinking>'],
+            ['转义反引号后有真实嵌套', '反引号 \\` <thinking>计算 `x`</thinking>'],
+            ['落单反引号后有真实嵌套', '漏写 ` <thinking>计算 `x`</thinking>'],
+        ])('%s时只提取思考区外的命令', (_name, reasoning) => {
+            const message = [
+                '<thinking>',
+                reasoning,
+                '<JSONPatch>[{"op":"delta","path":"/精力","value":99}]</JSONPatch>',
+                '_.set("精力", 99);',
+                '</thinking>',
+                '<content>测试正文。</content>',
+                '<UpdateVariable>',
+                '<Analysis>精力减少 3。</Analysis>',
+                '<JSONPatch>[{"op":"delta","path":"/精力","value":-3}]</JSONPatch>',
+                '</UpdateVariable>',
+            ].join('\n');
+
+            expect(extractCommands(message)).toMatchObject([
+                { type: 'add', args: ['["精力"]', '-3'] },
+            ]);
+        });
+
+        it.each(['think', 'thinking', 'reasoning', 'analysis', 'analyze'])(
+            '%s 内落单的反引号不会跨过同一行的结束标签',
+            tag => {
+                const message = `<${tag}>漏写 \`</${tag}>正文 \`x\` _.add("hp", -3);`;
+                expect(extractCommands(message)).toMatchObject([
+                    { type: 'add', args: ['"hp"', '-3'] },
+                ]);
+            }
+        );
+
+        it('思考区内未配对的反引号不会与正文配对或遮蔽后续补丁', () => {
+            const message = [
+                '<thinking>漏写了 ` 的另一半。',
+                '</thinking>',
+                '正文中的 `示例`。',
+                '```xml',
+                '<JSONPatch>[{"op":"delta","path":"/精力","value":-3}]</JSONPatch>',
+                '```',
+                '<JSONPatch>[{"op":"delta","path":"/精力","value":2}]</JSONPatch>',
+            ].join('\n');
+
+            expect(extractCommands(message)).toMatchObject([
+                { type: 'add', args: ['["精力"]', '-3'] },
+                { type: 'add', args: ['["精力"]', '2'] },
+            ]);
+        });
+
         it('thinking 内的 Analysis 未闭合时仍提取思考区之后的补丁', () => {
             const message = [
                 '<thinking>先想想 <Analysis> 和 <JSONPatch> 里要写什么。',

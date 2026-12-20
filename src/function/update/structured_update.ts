@@ -1,3 +1,4 @@
+import { isEscaped } from '@/util/regex';
 import { parseString } from '@util/common';
 import { parse as parseJson5 } from 'json5';
 
@@ -13,6 +14,31 @@ export interface UpdateMarkupBlock {
     closed: boolean;
     /** 已补齐标签但仍应忽略的旧残缺补丁；其内部原有的闭合补丁单独提取。 */
     discarded?: boolean;
+}
+
+/** 只在当前行的思考区内配对等长反引号，未配对时从开头的反引号之后继续扫描。 */
+function skipReasoningInlineCode(input: string, start: number): number {
+    const boundary = /`+|[\r\n]/g;
+    boundary.lastIndex = start;
+    const opening = boundary.exec(input)![0];
+    const contentStart = boundary.lastIndex;
+    if (isEscaped(input, start)) return contentStart;
+    let match;
+    while ((match = boundary.exec(input))) {
+        if (match[0][0] !== '`') break;
+        if (match[0] !== opening || isEscaped(input, match.index)) continue;
+        // 单反引号只保护直接包裹的思考标签，避免跨过真实嵌套或正文边界。
+        // 多反引号允许示例中包含其他文字和短反引号，仍以思考结束标签为界。
+        const code = input.slice(contentStart, match.index);
+        const tags = code.matchAll(
+            /<(\/?)\s*(?:think|thinking|reasoning|analysis|analyze)\b[^>]*>/gi
+        );
+        for (const [tag, closing] of tags) {
+            if (tag !== code && (opening.length === 1 || closing)) return contentStart;
+        }
+        return boundary.lastIndex;
+    }
+    return contentStart;
 }
 
 /**
@@ -79,6 +105,12 @@ export function scanUpdateMarkup(input: string) {
         if (char === '\n') lineStart = i + 1;
         // 用栈跟踪嵌套思考标签；其中的补丁示例不能成为实际更新块。
         if (ignored.length) {
+            if (char === '`') {
+                const end = skipReasoningInlineCode(input, i);
+                mask(i, end, true);
+                i = end - 1;
+                continue;
+            }
             const tag = input
                 .slice(i)
                 .match(/^<(\/?)\s*(think|thinking|reasoning|analysis|analyze)\b[^>]*>/i);
