@@ -95,6 +95,8 @@ export function registerJsonPatchTests(): void {
             ['行内引用结束标签', '思考结束时输出 `</thinking>`。'],
             ['双反引号中包含单反引号', '示例 ``使用 ` 和 <thinking> 标签``。'],
             ['真实嵌套同名标签', '<thinking>内层思考</thinking>'],
+            ['转义反引号后有真实嵌套', '反引号 \\` <thinking>计算 `x`</thinking>'],
+            ['落单反引号后有真实嵌套', '漏写 ` <thinking>计算 `x`</thinking>'],
         ])('%s时只提取思考区外的命令', (_name, reasoning) => {
             const message = [
                 '<thinking>',
@@ -113,6 +115,16 @@ export function registerJsonPatchTests(): void {
                 { type: 'add', args: ['["精力"]', '-3'] },
             ]);
         });
+
+        it.each(['think', 'thinking', 'reasoning', 'analysis', 'analyze'])(
+            '%s 内落单的反引号不会跨过同一行的结束标签',
+            tag => {
+                const message = `<${tag}>漏写 \`</${tag}>正文 \`x\` _.add("hp", -3);`;
+                expect(extractCommands(message)).toMatchObject([
+                    { type: 'add', args: ['"hp"', '-3'] },
+                ]);
+            }
+        );
 
         it('思考区内未配对的反引号不会与正文配对或遮蔽后续补丁', () => {
             const message = [

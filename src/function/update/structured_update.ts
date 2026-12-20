@@ -1,3 +1,4 @@
+import { isEscaped } from '@/util/regex';
 import { parseString } from '@util/common';
 import { parse as parseJson5 } from 'json5';
 
@@ -15,17 +16,29 @@ export interface UpdateMarkupBlock {
     discarded?: boolean;
 }
 
-/** 思考区内只配对同一行中等长的反引号串。未配对时只跳过开头的反引号。 */
+/** 只在当前行的思考区内配对等长反引号，未配对时从开头的反引号之后继续扫描。 */
 function skipReasoningInlineCode(input: string, start: number): number {
     const boundary = /`+|[\r\n]/g;
     boundary.lastIndex = start;
     const opening = boundary.exec(input)![0];
+    const contentStart = boundary.lastIndex;
+    if (isEscaped(input, start)) return contentStart;
     let match;
     while ((match = boundary.exec(input))) {
-        if (match[0] === opening) return boundary.lastIndex;
         if (match[0][0] !== '`') break;
+        if (match[0] !== opening || isEscaped(input, match.index)) continue;
+        // 单反引号只保护直接包裹的思考标签，避免跨过真实嵌套或正文边界。
+        // 多反引号允许示例中包含其他文字和短反引号，仍以思考结束标签为界。
+        const code = input.slice(contentStart, match.index);
+        const tags = code.matchAll(
+            /<(\/?)\s*(?:think|thinking|reasoning|analysis|analyze)\b[^>]*>/gi
+        );
+        for (const [tag, closing] of tags) {
+            if (tag !== code && (opening.length === 1 || closing)) return contentStart;
+        }
+        return boundary.lastIndex;
     }
-    return start + opening.length;
+    return contentStart;
 }
 
 /**

@@ -5,7 +5,7 @@ export type RegexCompileResult = {
     error?: string;
 };
 
-function isEscaped(value: string, index: number): boolean {
+export function isEscaped(value: string, index: number): boolean {
     let backslash_count = 0;
     for (let i = index - 1; i >= 0 && value[i] === '\\'; i--) {
         backslash_count++;
