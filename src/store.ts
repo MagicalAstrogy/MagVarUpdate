@@ -99,7 +99,12 @@ export const EXTRA_MODEL_RESPONSE_FORMATS = [
 ] as const;
 
 const ExtraModelResponseFormat = z.enum(EXTRA_MODEL_RESPONSE_FORMATS);
-const ExtraModelJailbreakStrategy = z.enum(['使用内置破限', '使用当前预设', '使用其他预设']);
+const ExtraModelJailbreakStrategy = z.enum([
+    '使用内置破限',
+    '内置破限【新】',
+    '使用当前预设',
+    '使用其他预设',
+]);
 
 const ExtraModelApiProfile = z
     .object({

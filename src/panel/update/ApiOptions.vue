@@ -4,6 +4,9 @@
             <HelpIcon :help="prompt_break_help" />
         </template>
         <Select v-model="store.settings.额外模型解析配置.破限方案" :options="jailbreak_options" />
+        <div v-if="use_builtin_fallback" class="mvu-note">
+            {{ t('panel.prompt.jailbreak.chatOnly') }}
+        </div>
     </Field>
 
     <Field
@@ -25,7 +28,7 @@
     </Field>
 
     <Field
-        v-if="store.settings.额外模型解析配置.破限方案 === '使用内置破限'"
+        v-if="store.settings.额外模型解析配置.破限方案 === '使用内置破限' || use_builtin_fallback"
         :label="t('panel.prompt.randomHeader')"
     >
         <template #label-suffix>
@@ -104,8 +107,14 @@ const prompt_break_help = computed(() =>
 const prompt_toolcall_help = computed(() =>
     locale.value === 'zh-CN' ? prompt_toolcall_help_zh_cn : prompt_toolcall_help_en
 );
+const use_builtin_fallback = computed(
+    () =>
+        store.settings.额外模型解析配置.破限方案 === '内置破限【新】' &&
+        store.settings.额外模型解析配置.应答格式 !== '聊天消息'
+);
 const jailbreak_options = computed(() => [
     { value: '使用内置破限', label: t('panel.prompt.jailbreak.builtin') },
+    { value: '内置破限【新】', label: t('panel.prompt.jailbreak.variableUpdate') },
     { value: '使用当前预设', label: t('panel.prompt.jailbreak.currentPreset') },
     { value: '使用其他预设', label: t('panel.prompt.jailbreak.otherPreset') },
 ]);

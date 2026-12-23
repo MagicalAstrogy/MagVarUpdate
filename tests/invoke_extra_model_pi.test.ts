@@ -107,7 +107,7 @@ function configurePiSource() {
     return store;
 }
 
-// Pi 策略编排：三种提示词方案接入 Pi，同时保留旧来源路径和全局请求配置边界。
+// Pi 策略编排：各提示词方案接入 Pi，同时保留旧来源路径和全局请求配置边界。
 describe('invoke extra model through Pi', () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -218,6 +218,7 @@ describe('invoke extra model through Pi', () => {
         ['使用当前预设', 'generate'],
         ['使用其他预设', 'generateRaw'],
         ['使用内置破限', 'generateRaw'],
+        ['内置破限【新】', 'generateRaw'],
     ] as const)(
         'routes %s prompt construction through Pi after %s capture',
         async (route, runner) => {
@@ -258,7 +259,7 @@ describe('invoke extra model through Pi', () => {
         }
     );
 
-    test.each(['使用当前预设', '使用其他预设', '使用内置破限'] as const)(
+    test.each(['使用当前预设', '使用其他预设', '使用内置破限', '内置破限【新】'] as const)(
         'preserves incremental repair prompts through Pi with %s',
         async route => {
             const store = configurePiSource();
@@ -363,6 +364,73 @@ describe('invoke extra model through Pi', () => {
             expect(mockCaptureGeneratePrompt).not.toHaveBeenCalled();
             expect(mockCaptureGenerateRawPrompt).not.toHaveBeenCalled();
             expect(mockRunPiRequest).not.toHaveBeenCalled();
+        }
+    );
+
+    test('assembles the built-in variable preset without looking up a saved preset', async () => {
+        const settings = useDataStore().settings.额外模型解析配置;
+        settings.模型来源 = '与插头相同';
+        settings.破限方案 = '内置破限【新】';
+        settings.应答格式 = '聊天消息';
+        settings.随机头部 = true;
+        jest.mocked(SillyTavern.getChatCompletionModel).mockReturnValue('gemini-test');
+
+        await expect(generateExtraModel({ task: 'UPDATE_TASK' })).resolves.toBe(VALID_UPDATE);
+        expect(getPreset).not.toHaveBeenCalled();
+        const config = jest.mocked(generateRaw).mock.calls[0][0];
+        expect(config.ordered_prompts).toEqual([
+            { role: 'system', content: expect.stringContaining('你是析') },
+            { role: 'system', content: expect.stringContaining('<mvu_persona>') },
+            { role: 'system', content: expect.stringContaining('<mvu_settlement>') },
+            'world_info_before',
+            'persona_description',
+            'char_description',
+            'char_personality',
+            'scenario',
+            'world_info_after',
+            { role: 'user', content: expect.any(String) },
+            { role: 'assistant', content: expect.any(String) },
+            'chat_history',
+            { role: 'user', content: expect.any(String) },
+            { role: 'assistant', content: expect.any(String) },
+            { role: 'user', content: expect.any(String) },
+            { role: 'system', content: expect.stringContaining('<mvu_delivery>') },
+        ]);
+        expect(config.injects).toMatchObject([
+            { depth: 0, content: 'UPDATE_TASK' },
+            { depth: 2, content: '<past_observe>' },
+            { depth: 1, content: '</past_observe>' },
+        ]);
+    });
+
+    test.each(['工具调用', '格式化输出', '格式化输出(v4兼容)'] as const)(
+        'uses original built-in prompts for %s and restores the chat preset when switching back',
+        async format => {
+            const settings = configurePiSource().settings.额外模型解析配置;
+            settings.应答格式 = format;
+            if (format !== '工具调用') {
+                mockRunPiRequest.mockResolvedValue(
+                    JSON.stringify({
+                        analysis: 'ok',
+                        json_patch: [{ op: 'replace', path: '/x', value: 1 }],
+                    })
+                );
+            }
+            await generateExtraModel();
+            settings.破限方案 = '内置破限【新】';
+            await generateExtraModel();
+            const [[original], [fallback]] = mockCaptureGenerateRawPrompt.mock.calls;
+            expect(fallback.ordered_prompts).toEqual(original.ordered_prompts);
+            expect(fallback.injects).toEqual(original.injects);
+            expect(settings.破限方案).toBe('内置破限【新】');
+
+            settings.应答格式 = '聊天消息';
+            mockRunPiRequest.mockResolvedValue(VALID_UPDATE);
+            await generateExtraModel();
+            expect(mockCaptureGenerateRawPrompt.mock.calls[2][0].ordered_prompts).toContainEqual({
+                role: 'system',
+                content: expect.stringContaining('<mvu_delivery>'),
+            });
         }
     );
 

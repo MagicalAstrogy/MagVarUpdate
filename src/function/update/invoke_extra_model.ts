@@ -11,6 +11,7 @@ import claude_tail from '@/prompts/claude_tail.txt?raw';
 import extra_model_task from '@/prompts/extra_model_task.txt?raw';
 import gemini_head from '@/prompts/gemini_head.txt?raw';
 import gemini_tail from '@/prompts/gemini_tail.txt?raw';
+import { variable_update_preset } from '@/prompts/variable_update';
 import {
     buildOtherPresetGenerateConfig,
     getExtraModelPreset,
@@ -938,14 +939,19 @@ async function requestReply(
         return normalizeGenerateResultByResponseFormat(result, response_format, is_pi_request);
     }
 
-    if (request_settings.破限方案 === '使用其他预设') {
-        const preset = getExtraModelPreset(request_settings.其他预设名称);
+    // v1.1 要求输出带标签的更新块，其他应答格式沿用下方原内置方案。
+    const use_variable_preset =
+        request_settings.破限方案 === '内置破限【新】' && response_format === '聊天消息';
+    if (use_variable_preset || request_settings.破限方案 === '使用其他预设') {
+        const preset = use_variable_preset
+            ? variable_update_preset
+            : getExtraModelPreset(request_settings.其他预设名称);
         const { ordered_prompts, injects, request_overrides } = buildOtherPresetGenerateConfig(
             preset,
             task
         );
 
-        if (!is_pi_request && request_settings.模型来源 === '与插头相同') {
+        if (!use_variable_preset && !is_pi_request && request_settings.模型来源 === '与插头相同') {
             setExtraModelRequestOverrides(request_overrides);
         } else {
             clearExtraModelRequestOverrides();

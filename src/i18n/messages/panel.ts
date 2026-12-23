@@ -234,6 +234,14 @@ export const panelMessages = defineMessages({
         'zh-CN': '使用内置破限',
         en: 'Use built-in jailbreak',
     },
+    'panel.prompt.jailbreak.variableUpdate': {
+        'zh-CN': '内置破限【新】',
+        en: 'Built-in jailbreak (new)',
+    },
+    'panel.prompt.jailbreak.chatOnly': {
+        'zh-CN': '新方案仅适用于聊天消息。当前应答格式使用原内置破限。',
+        en: 'The new strategy requires chat messages. The current response format uses the original built-in jailbreak.',
+    },
     'panel.prompt.jailbreak.currentPreset': {
         'zh-CN': '使用当前预设',
         en: 'Use current preset',

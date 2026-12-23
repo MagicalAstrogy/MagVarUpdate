@@ -23,6 +23,15 @@ describe('settings unknown field passthrough', () => {
         expect(store.settings.兼容性.额外模型解析非阻塞).toBe(true);
     });
 
+    test('keeps the original jailbreak default and persists the new built-in option', async () => {
+        const store = useDataStore();
+        expect(store.settings.额外模型解析配置.破限方案).toBe('使用内置破限');
+        store.settings.额外模型解析配置.破限方案 = '内置破限【新】';
+        await nextTick();
+        store._reload_settings();
+        expect(store.settings.额外模型解析配置.破限方案).toBe('内置破限【新】');
+    });
+
     test('persists thinking level and defaults malformed imported levels', async () => {
         const store = useDataStore();
         store.settings.额外模型解析配置.pi.thinkingLevel = 'high';

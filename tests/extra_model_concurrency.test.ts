@@ -59,7 +59,7 @@ describe('extra model concurrent request cancellation', () => {
         jest.restoreAllMocks();
     });
 
-    test.each(['使用当前预设', '使用其他预设', '使用内置破限'] as const)(
+    test.each(['使用当前预设', '使用其他预设', '使用内置破限', '内置破限【新】'] as const)(
         'does not start delayed requests after a sibling wins using %s',
         async preset => {
             const store = useDataStore();

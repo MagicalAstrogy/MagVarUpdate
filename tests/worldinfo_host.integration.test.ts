@@ -253,7 +253,7 @@ describeHost('native WorldInfo scanner request isolation', () => {
         expect(getPendingWorldinfoRequests()).toHaveLength(1);
     });
 
-    test.each(['使用当前预设', '使用其他预设', '使用内置破限'] as const)(
+    test.each(['使用当前预设', '使用其他预设', '使用内置破限', '内置破限【新】'] as const)(
         'registers and cleans the actual extra-model call using %s',
         async preset => {
             const store = useDataStore();

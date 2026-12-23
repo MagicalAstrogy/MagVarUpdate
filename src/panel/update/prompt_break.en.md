@@ -7,6 +7,15 @@ The variable-update AI uses MVU's built-in jailbreak prompt.
 Thanks to @离 for providing this prompt. It is designed mainly for Gemini and Claude, but may also
 work with other models.
 
+## Built-in jailbreak (new)
+
+Includes the standard MVU variable update preset v1.1. It asks the model to check the latest reply
+against the variable snapshot and update rules, then follow the output format in the lorebook.
+No preset import is needed.
+
+This strategy applies only to chat messages. Tool calls and structured output use the original
+built-in jailbreak. Switching back to chat messages restores the new strategy.
+
 ## Use current preset
 
 The variable-update AI receives the prompts from the current preset and relies on that preset's

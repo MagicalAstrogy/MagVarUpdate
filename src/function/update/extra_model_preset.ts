@@ -26,7 +26,7 @@ type ExtraModelPresetPrompt = {
     content?: string;
 };
 
-type ExtraModelPreset = {
+export type ExtraModelPreset = {
     settings?: ExtraModelPresetSettings;
     prompts?: ExtraModelPresetPrompt[];
 };
