@@ -16,6 +16,8 @@ No preset import is needed.
 This strategy applies only to chat messages. Tool calls and structured output use the original
 built-in jailbreak. Switching back to chat messages restores the new strategy.
 
+Thanks to @NLKASHEI for providing this prompt.
+
 ## Use current preset
 
 The variable-update AI receives the prompts from the current preset and relies on that preset's
