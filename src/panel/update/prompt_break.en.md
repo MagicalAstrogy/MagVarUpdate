@@ -16,6 +16,11 @@ No preset import is needed.
 This strategy applies only to chat messages. Tool calls and structured output use the original
 built-in jailbreak. Switching back to chat messages restores the new strategy.
 
+Incremental repair checks your requested focus and related changes first. Leave the field blank
+for an automatic review. If the request lacks a variable list, MVU adds the latest message's
+post-update `stat_data`, including unchanged fields and excluding keys starting with `$`.
+Large snapshots increase the request length.
+
 Thanks to @NLKASHEI for providing this prompt.
 
 ## Use current preset

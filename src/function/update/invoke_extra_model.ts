@@ -11,7 +11,13 @@ import claude_tail from '@/prompts/claude_tail.txt?raw';
 import extra_model_task from '@/prompts/extra_model_task.txt?raw';
 import gemini_head from '@/prompts/gemini_head.txt?raw';
 import gemini_tail from '@/prompts/gemini_tail.txt?raw';
-import { variable_update_preset } from '@/prompts/variable_update';
+import {
+    incremental_repair_preset,
+    variable_update_preset,
+    variable_update_task,
+} from '@/prompts/variable_update';
+import { registerRepairSnapshot } from '@/function/update/repair_snapshot';
+import type { StatData } from '@/variable_def';
 import {
     buildOtherPresetGenerateConfig,
     getExtraModelPreset,
@@ -295,6 +301,8 @@ async function unsetExtraAnalysisStates() {
 let is_analysis_in_progress = false;
 
 export interface ExtraModelInvocationOptions {
+    /** 新内置方案增量校正时本楼已结算的可见变量。普通更新与完整重试不传。 */
+    incremental_repair_snapshot?: StatData;
     /** 替换内置完整更新任务，保留对已有调用方的兼容。 */
     task?: string;
     /** 在选定任务末尾追加约束；未指定 task 时保留内置更新任务。 */
@@ -701,17 +709,15 @@ const decoded_claude_tail = decode(claude_tail);
 const decoded_gemini_tail = decode(gemini_tail);
 const decoded_extra_model_task = decode(extra_model_task);
 
-function isGenerateToolCallResult(
-    result: string | GenerateToolCallResult
-): result is GenerateToolCallResult {
-    return typeof result === 'object' && result !== null && Array.isArray(result.tool_calls);
-}
-
-function normalizeGenerateResult(result: string | GenerateToolCallResult): string {
-    if (!isGenerateToolCallResult(result)) {
-        return result;
+/** 新版助手可把正文和思考分开返回，校验器只接收正文或已有的工具调用结果。 */
+function normalizeGenerateResult(
+    result: string | GenerateToolCallResult | { content: string }
+): string {
+    if (typeof result === 'string') return result;
+    if ('tool_calls' in result && Array.isArray(result.tool_calls)) {
+        return extractFromGenerateToolCallResult(result) ?? result.content;
     }
-    return extractFromGenerateToolCallResult(result) ?? result.content;
+    return result.content;
 }
 
 /** 将捕获完成的提示词交给 Pi，并在加载运行时后再次检查取消状态。 */
@@ -868,8 +874,13 @@ async function requestReply(
         }
     }
 
-    // 先组装任务语义，再附加当前应答格式契约，使自定义校正任务仍遵循统一输出协议。
-    let task = options.task ?? decoded_extra_model_task;
+    // 仅新内置聊天方案的普通更新使用专属 D0。增量校正和调用方指定的任务仍优先。
+    const use_variable_preset =
+        request_settings.破限方案 === '内置破限【新】' && response_format === '聊天消息';
+    const snapshot = use_variable_preset ? options.incremental_repair_snapshot : undefined;
+    const default_task =
+        use_variable_preset && !snapshot ? variable_update_task : decoded_extra_model_task;
+    let task = options.task ?? default_task;
     if (options.task_suffix) {
         task += `\n${options.task_suffix}`;
     }
@@ -940,11 +951,11 @@ async function requestReply(
     }
 
     // v1.1 要求输出带标签的更新块，其他应答格式沿用下方原内置方案。
-    const use_variable_preset =
-        request_settings.破限方案 === '内置破限【新】' && response_format === '聊天消息';
     if (use_variable_preset || request_settings.破限方案 === '使用其他预设') {
         const preset = use_variable_preset
-            ? variable_update_preset
+            ? snapshot
+                ? incremental_repair_preset
+                : variable_update_preset
             : getExtraModelPreset(request_settings.其他预设名称);
         const { ordered_prompts, injects, request_overrides } = buildOtherPresetGenerateConfig(
             preset,
@@ -957,19 +968,21 @@ async function requestReply(
             clearExtraModelRequestOverrides();
         }
 
-        return normalizeGenerateResultByResponseFormat(
-            await executeGenerateRaw(
-                {
-                    ...config,
-                    injects,
-                    ordered_prompts,
-                },
+        const delivery = ordered_prompts.at(-1);
+        const release =
+            snapshot && delivery && typeof delivery !== 'string'
+                ? registerRepairSnapshot(delivery, snapshot)
+                : undefined;
+        try {
+            const result = await executeGenerateRaw(
+                { ...config, injects, ordered_prompts },
                 pi_preflight,
                 pi_signal
-            ),
-            response_format,
-            is_pi_request
-        );
+            );
+            return normalizeGenerateResultByResponseFormat(result, response_format, is_pi_request);
+        } finally {
+            release?.();
+        }
     }
 
     clearExtraModelRequestOverrides();

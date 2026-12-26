@@ -1,7 +1,22 @@
 import type { ExtraModelPreset } from '@/function/update/extra_model_preset';
 
+/** 内置破限【新】普通更新的 D0 任务。块内格式沿用本轮变量规则。 */
+export const variable_update_task = `<must>
+析，本轮剧情已经结束，现在轮到你进行变量结算。
+
+<past_observe> 中包含本轮剧情正文，当前变量快照记录了这段剧情发生前的状态。
+
+请根据本轮实际发生的事件和各项变量的更新规则，回忆我们的约定，完成本轮变量更新。
+
+format: |-
+    $(本次回复仅包含一个完整的<UpdateVariable>块)
+    <UpdateVariable>
+    ...$(遵循之前已经规定好的<UpdateVariable>格式)
+    </UpdateVariable>
+</must>`;
+
 /** MVU 通用变量更新 v1.1 普通版，仅保留聊天消息所需的有序条目，采样参数沿用当前连接。 */
-export const variable_update_preset: ExtraModelPreset = {
+export const variable_update_preset = {
     prompts: [
         {
             id: 'main',
@@ -74,4 +89,33 @@ export const variable_update_preset: ExtraModelPreset = {
 </mvu_delivery>`,
         },
     ],
+} satisfies ExtraModelPreset;
+
+/** 校正时原更新已经执行，只替换与任务有关的六条文案，保留角色和注入顺序。 */
+const repair_content: Record<string, string> = {
+    main: `你是析，负责本轮变量校正。先读 user_focus 标签中的校正方向，优先核对用户点名的每一项及其直接关联的变化。你拿到的是本轮更新执行后的变量快照。`,
+    'mvu-settlement-rules': `<mvu_settlement>
+按用户给出的方向逐项定位角色、事件和变量路径。对照本轮正文和变量规则，确定每一项应有的结果，再检查由此触发的联动变化。用户未补充方向时，自动检查本轮更新中的遗漏和明确错误。
+
+从 status_current_variables 标签或本次提供的变量快照读取当前值，结合原更新操作和变化摘要，核实哪些变化已经生效。摘要只列出部分变化，用户点名的字段即使没出现在摘要里，也要回到快照中核对。
+
+已有结果正确或依据不足时保持原样。已有记录只修正出错的字段，遗漏的变化只补缺少的部分。使用 delta 时，增量等于目标值减去当前值。按规则核对操作的路径、类型、幅度和执行顺序。
+</mvu_settlement>`,
+    'mvu-handoff-request': `析，先查我刚才提到的地方，连带的变化也一起看看。要是我没指定方向，就帮我查查这一轮漏了什么、哪里算错了。`,
+    'mvu-handoff-ack': `收到。我会把你提到的每一项都跟现有记录对一遍。已经记对的照旧，漏了就补，算错了就改。`,
+    'mvu-handoff-submit': `好，确认我提到的都核对过了，就直接提交校正结果吧。`,
+    'mvu-output-delivery': `<mvu_delivery>
+提交前再对照 user_focus，确认用户点名的每一项都已核实，确需修正的部分都有对应操作。
+只提交一个 <UpdateVariable> 块，块内只放一个 <JSONPatch> 块。将校正操作按执行顺序写成合法的 JSON 数组，放在 <JSONPatch> 内。
+确无需要校正的内容时，提交 <UpdateVariable><JSONPatch>[]</JSONPatch></UpdateVariable>。
+写完 </UpdateVariable> 即结束。
+</mvu_delivery>`,
+};
+
+export const incremental_repair_preset: ExtraModelPreset = {
+    prompts: variable_update_preset.prompts.map(prompt =>
+        Object.hasOwn(repair_content, prompt.id)
+            ? { ...prompt, content: repair_content[prompt.id] }
+            : prompt
+    ),
 };
