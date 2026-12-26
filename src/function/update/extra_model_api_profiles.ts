@@ -10,7 +10,7 @@ import { resolvePiCredentialReferences, type PiCredentialReferences } from './pi
 export type ExtraModelApiProfileBackend = 'custom' | 'pi';
 
 export type ExtraModelApiRequestFields = {
-    破限方案: '使用内置破限' | '使用当前预设' | '使用其他预设';
+    破限方案: '使用内置破限' | '内置破限【新】' | '使用当前预设' | '使用其他预设';
     其他预设名称: string;
     随机头部: boolean;
     应答格式: '聊天消息' | '工具调用' | '格式化输出' | '格式化输出(v4兼容)';

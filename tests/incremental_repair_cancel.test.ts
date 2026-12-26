@@ -1,4 +1,7 @@
-import { runIncrementalExtraModelRepair } from '@/function/update/incremental_repair';
+import {
+    buildIncrementalRepairTask,
+    runIncrementalExtraModelRepair,
+} from '@/function/update/incremental_repair';
 import { invokeExtraModelWithStrategy } from '@/function/update/invoke_extra_model';
 import { useDataStore } from '@/store';
 import { variable_events } from '@/variable_def';
@@ -76,13 +79,73 @@ describe('incremental repair input cancellation', () => {
         }
     );
 
+    test('passes the requested focus from the repair popup to the model once', async () => {
+        useDataStore().settings.额外模型解析配置.破限方案 = '内置破限【新】';
+        const previous = {
+            stat_data: { hp: 100, 药袋: { 止血散: 3 }, $备注: '旧记录' },
+            schema: {},
+        };
+        const current = { stat_data: { hp: 70, 药袋: { 止血散: 3 }, $备注: '新记录' }, schema: {} };
+        (SillyTavern.chat[0] as any).variables = [previous];
+        (getVariables as jest.Mock).mockReturnValue(current);
+        const focus = '核对药袋里的止血散数量，看看捡到的两份有没有记上';
+        (SillyTavern.callGenericPopup as jest.Mock).mockResolvedValue(focus);
+        await runIncrementalExtraModelRepair();
+        const [options] = jest.mocked(invokeExtraModelWithStrategy).mock.calls[0];
+        expect(options?.user_input).toContain(`<user_focus>${focus}</user_focus>`);
+        expect(options?.user_input).not.toContain('用户未补充方向');
+        expect(JSON.stringify(options).split(focus)).toHaveLength(2);
+        expect(options?.task).toBe(`<must>
+<incremental_repair_directive>
+本轮变量更新已经执行完毕，现在请根据 user_focus 中提出的方向进行增量校正。
+
+<past_observe> 中包含本轮剧情正文及原有的变量更新操作，变量快照记录了更新执行后的当前状态。
+</incremental_repair_directive>
+<incremental_repair_context>
+本轮变量变化（更新前 → 更新后）：
+/hp: 100 -> 70
+
+以上为本轮变化摘要，其余变量的当前值请查阅变量快照。
+</incremental_repair_context>
+</must>`);
+        expect(options?.task).not.toContain('止血散');
+        expect(options?.incremental_repair_snapshot).toEqual({ hp: 70, 药袋: { 止血散: 3 } });
+        expect(JSON.stringify(options)).not.toContain('备注');
+        expect(current.stat_data.$备注).toBe('新记录');
+    });
+
+    test.each([
+        ['使用内置破限', '聊天消息'],
+        ['使用当前预设', '聊天消息'],
+        ['使用其他预设', '聊天消息'],
+        ['内置破限【新】', '工具调用'],
+        ['内置破限【新】', '格式化输出'],
+        ['内置破限【新】', '格式化输出(v4兼容)'],
+    ] as const)('keeps the existing payload for %s and %s', async (preset, format) => {
+        const settings = useDataStore().settings.额外模型解析配置;
+        settings.模型来源 = '更多';
+        settings.破限方案 = preset;
+        settings.应答格式 = format;
+        (SillyTavern.callGenericPopup as jest.Mock).mockResolvedValue('核对药袋');
+        await runIncrementalExtraModelRepair();
+        const [options] = jest.mocked(invokeExtraModelWithStrategy).mock.calls[0];
+        expect(options?.incremental_repair_snapshot).toBeUndefined();
+        expect(options?.task).toBe(buildIncrementalRepairTask([]));
+        expect(options?.user_input).toContain('<user_focus>核对药袋</user_focus>');
+    });
+
     test('empty confirmed input still requests automatic audit', async () => {
+        useDataStore().settings.额外模型解析配置.破限方案 = '内置破限【新】';
         (SillyTavern.callGenericPopup as jest.Mock).mockResolvedValue('');
         await runIncrementalExtraModelRepair();
         expect(invokeExtraModelWithStrategy).toHaveBeenCalledTimes(1);
         expect(invokeExtraModelWithStrategy).toHaveBeenCalledWith(
             expect.objectContaining({
-                task: expect.stringContaining('增量变量校正'),
+                incremental_repair_snapshot: { hp: 72 },
+                user_input: expect.stringContaining('用户未补充方向'),
+                task: expect.stringContaining(
+                    '本轮变量变化（更新前 → 更新后）：\n（本轮暂无变量变化）'
+                ),
                 validate_result: expect.any(Function),
             })
         );

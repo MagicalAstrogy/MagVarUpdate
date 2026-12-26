@@ -1,6 +1,7 @@
 import { isExtraModelSupported } from '@/function/is_extra_model_supported';
 import { isFunctionCallingSupported } from '@/function/is_function_calling_supported';
 import { invokeExtraModelWithStrategy } from '@/function/update/invoke_extra_model';
+import { visibleRepairData } from '@/function/update/repair_snapshot';
 import { isPiMultiproviderEnabled } from '@/function/update/pi/feature_flag';
 import { type Command, extractCommands, updateVariables } from '@/function/update_variables';
 import { tr } from '@/i18n';
@@ -145,13 +146,8 @@ function boundedStateValue(value: unknown, limit = 1000): string {
     return truncated ? result.slice(0, limit - 12) + '…[摘要已截断]' : result;
 }
 
-/**
- * 在总字符预算内展示变化，并提醒模型不能把未展示数据视为待删除数据。
- * @param changes 当前楼已落地的状态变化。
- * @returns 限制路径、单值及总长度的提示词摘要。
- */
-function formatBoundedStateChanges(changes: IncrementalStateChange[]): string {
-    if (!changes.length) return '（本楼尚无已落地变化）';
+/** 两套任务共用变化明细及其长度限制，提示语由各自的模板提供。 */
+function formatStateChangeLines(changes: IncrementalStateChange[]): string {
     const budget = 12000;
     let result = '';
     let count = 0;
@@ -164,7 +160,33 @@ function formatBoundedStateChanges(changes: IncrementalStateChange[]): string {
         count++;
     }
     if (count < changes.length) result += `（另有 ${changes.length - count} 项未展示）\n`;
-    return result + '（摘要可能截断；完整变量与规则仍是核验依据，不得据此删除未展示数据。）';
+    return result;
+}
+
+function formatBoundedStateChanges(changes: IncrementalStateChange[]): string {
+    if (!changes.length) return '（本楼尚无已落地变化）';
+    return (
+        formatStateChangeLines(changes) +
+        '（摘要可能截断；完整变量与规则仍是核验依据，不得据此删除未展示数据。）'
+    );
+}
+
+/** 内置破限【新】的聊天消息已有校正规则和提交要求，D0 只交代本轮任务与变化。 */
+export function buildVariablePresetRepairTask(changes: IncrementalStateChange[]): string {
+    const summary = formatStateChangeLines(changes).trimEnd() || '（本轮暂无变量变化）';
+    return `<must>
+<incremental_repair_directive>
+本轮变量更新已经执行完毕，现在请根据 user_focus 中提出的方向进行增量校正。
+
+<past_observe> 中包含本轮剧情正文及原有的变量更新操作，变量快照记录了更新执行后的当前状态。
+</incremental_repair_directive>
+<incremental_repair_context>
+本轮变量变化（更新前 → 更新后）：
+${summary}
+
+以上为本轮变化摘要，其余变量的当前值请查阅变量快照。
+</incremental_repair_context>
+</must>`;
 }
 
 /**
@@ -607,10 +629,6 @@ export async function runIncrementalExtraModelRepair() {
             chat_variables: original_chat_snapshot,
             update_chat_variables,
         };
-        const changes = collectIncrementalStateChanges(
-            previous_variables.stat_data,
-            current_variables.stat_data
-        );
         const direction_result = await SillyTavern.callGenericPopup(
             tr('runtime.incrementalRepair.directionPrompt'),
             SillyTavern.POPUP_TYPE.INPUT,
@@ -636,10 +654,24 @@ export async function runIncrementalExtraModelRepair() {
             return error;
         };
 
-        const user_direction = direction_result.slice(0, 500);
+        const settings = store.settings.额外模型解析配置;
+        // 只在新内置聊天方案中补发变量。摘要和快照使用相同的可见字段，校验和写回仍用原数据。
+        const snapshot =
+            settings.破限方案 === '内置破限【新】' && settings.应答格式 === '聊天消息'
+                ? visibleRepairData(current_variables.stat_data)
+                : undefined;
+        const changes = collectIncrementalStateChanges(
+            snapshot
+                ? visibleRepairData(previous_variables.stat_data)
+                : previous_variables.stat_data,
+            snapshot ?? current_variables.stat_data
+        );
         const repair_block = await invokeExtraModelWithStrategy({
-            task: buildIncrementalRepairTask(changes),
-            user_input: buildIncrementalRepairPromptTail(user_direction),
+            incremental_repair_snapshot: snapshot,
+            task: snapshot
+                ? buildVariablePresetRepairTask(changes)
+                : buildIncrementalRepairTask(changes),
+            user_input: buildIncrementalRepairPromptTail(direction_result.slice(0, 500)),
             // 试执行错误或无实际变化都使本次尝试失败；策略等待异步校验后才接受回复。
             validate_result: async result => {
                 const state_error = await validateAgainstLatestState(result);

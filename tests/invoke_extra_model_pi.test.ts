@@ -53,6 +53,11 @@ import {
     type PiRuntimePreflight,
 } from '@/function/update/pi/runtime';
 import { i18n } from '@/i18n';
+import {
+    buildIncrementalRepairPromptTail,
+    buildVariablePresetRepairTask,
+} from '@/function/update/incremental_repair';
+import { variable_update_task } from '@/prompts/variable_update';
 import { useDataStore } from '@/store';
 import YAML from 'yaml';
 
@@ -107,7 +112,7 @@ function configurePiSource() {
     return store;
 }
 
-// Pi 策略编排：三种提示词方案接入 Pi，同时保留旧来源路径和全局请求配置边界。
+// Pi 策略编排：各提示词方案接入 Pi，同时保留旧来源路径和全局请求配置边界。
 describe('invoke extra model through Pi', () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -218,6 +223,7 @@ describe('invoke extra model through Pi', () => {
         ['使用当前预设', 'generate'],
         ['使用其他预设', 'generateRaw'],
         ['使用内置破限', 'generateRaw'],
+        ['内置破限【新】', 'generateRaw'],
     ] as const)(
         'routes %s prompt construction through Pi after %s capture',
         async (route, runner) => {
@@ -251,6 +257,9 @@ describe('invoke extra model through Pi', () => {
             );
 
             const capture_config = expected_capture.mock.calls[0][0];
+            expect(JSON.stringify(capture_config).includes('回忆我们的约定')).toBe(
+                route === '内置破限【新】'
+            );
             const runtime_input = mockRunPiRequest.mock.calls[0][0];
             expect(runtime_input.generationId).toBe(
                 capture_config.generation_id || 'capture-generated-id'
@@ -258,7 +267,7 @@ describe('invoke extra model through Pi', () => {
         }
     );
 
-    test.each(['使用当前预设', '使用其他预设', '使用内置破限'] as const)(
+    test.each(['使用当前预设', '使用其他预设', '使用内置破限', '内置破限【新】'] as const)(
         'preserves incremental repair prompts through Pi with %s',
         async route => {
             const store = configurePiSource();
@@ -267,6 +276,7 @@ describe('invoke extra model through Pi', () => {
 
             await expect(
                 generateExtraModel({
+                    incremental_repair_snapshot: { hp: 70 },
                     task: 'INCREMENTAL_REPAIR_TASK',
                     task_suffix: 'INCREMENTAL_REPAIR_CONSTRAINTS',
                     user_input: 'INCREMENTAL_REPAIR_INPUT',
@@ -329,6 +339,137 @@ describe('invoke extra model through Pi', () => {
         }
     );
 
+    test('keeps the normal D0 task and lastUserMessage in sync with overrides and suffixes', async () => {
+        const settings = configurePiSource().settings.额外模型解析配置;
+        settings.破限方案 = '内置破限【新】';
+        await generateExtraModel({ task_suffix: 'SUFFIX' });
+        await generateExtraModel({ task: 'OVERRIDE', task_suffix: 'SUFFIX' });
+        const tasks = [variable_update_task + '\nSUFFIX', 'OVERRIDE\nSUFFIX'];
+        const macros = jest
+            .mocked(SillyTavern.registerMacro)
+            .mock.calls.filter(([name]) => name === 'lastUserMessage');
+        for (const [index, expected] of tasks.entries()) {
+            const config = mockCaptureGenerateRawPrompt.mock.calls[index][0];
+            expect(config.injects?.filter(prompt => prompt.depth === 0)).toEqual([
+                expect.objectContaining({ role: 'system', content: expected }),
+            ]);
+            const value = macros[index][1];
+            expect(typeof value === 'function' ? value('test') : value).toBe(expected);
+        }
+    });
+
+    test('isolates post-update repair instructions from the normal variable preset', async () => {
+        const settings = configurePiSource().settings.额外模型解析配置;
+        settings.破限方案 = '内置破限【新】';
+        const task = buildVariablePresetRepairTask([{ path: '/hp', before: 100, after: 70 }]);
+        const user_input = buildIncrementalRepairPromptTail('核对体力');
+        await generateExtraModel();
+        await generateExtraModel({ incremental_repair_snapshot: { hp: 70 }, task, user_input });
+        await generateExtraModel();
+
+        const [[normal], [repair], [next]] = mockCaptureGenerateRawPrompt.mock.calls;
+        expect(normal.injects?.[0]).toMatchObject({ depth: 0, content: variable_update_task });
+        expect(normal.user_input).toBe('遵循<must>指令');
+        expect(next.injects).toEqual(normal.injects);
+        expect(JSON.stringify(repair)).not.toContain('回忆我们的约定');
+        expect(repair.user_input).toBe(user_input);
+        expect(repair.user_input).toContain('<user_focus>核对体力</user_focus>');
+        expect(JSON.stringify(repair).split('核对体力')).toHaveLength(2);
+        expect(repair.injects).toMatchObject([
+            { depth: 0, content: task },
+            { depth: 2, content: '<past_observe>' },
+            { depth: 1, content: '</past_observe>' },
+        ]);
+        const prompts = repair.ordered_prompts!;
+        const original = normal.ordered_prompts!;
+        expect(prompts).toHaveLength(original.length);
+        expect(prompts.map(p => (typeof p === 'string' ? p : p.role))).toEqual(
+            original.map(p => (typeof p === 'string' ? p : p.role))
+        );
+        expect(prompts.slice(3, 12)).toEqual(original.slice(3, 12));
+        expect(prompts[1]).toEqual(original[1]);
+        expect(JSON.stringify(repair)).not.toContain('结算前的变量快照');
+        expect(JSON.stringify(prompts)).not.toContain('按要求写分析');
+        expect(prompts[0]).toMatchObject({ content: expect.stringContaining('本轮更新执行后') });
+        expect(prompts[0]).toMatchObject({ content: expect.stringContaining('user_focus') });
+        expect(prompts[2]).toMatchObject({ content: expect.stringContaining('用户未补充方向') });
+        expect(prompts[2]).toMatchObject({ content: expect.stringContaining('目标值减去当前值') });
+        expect(prompts.at(-1)).toMatchObject({
+            content: expect.stringContaining('user_focus'),
+        });
+        expect(JSON.stringify(prompts.at(-1))).toContain(
+            '<UpdateVariable><JSONPatch>[]</JSONPatch></UpdateVariable>'
+        );
+        expect(next.ordered_prompts).toEqual(original);
+        expect(JSON.stringify(original)).toContain('结算前的变量快照');
+    });
+
+    test.each([
+        ['4.9.1', '与插头相同'],
+        ['4.13.2', '自定义'],
+    ] as const)(
+        'delivers the focus and snapshot through TavernHelper %s (%s)',
+        async (version, source) => {
+            const store = useDataStore();
+            store.versions.tavernhelper = version;
+            Object.assign(store.settings.额外模型解析配置, {
+                模型来源: source,
+                破限方案: '内置破限【新】',
+                应答格式: '聊天消息',
+            });
+            const focus = buildIncrementalRepairPromptTail('核对止血散');
+            const snapshot = { hp: 70, 药袋: { 止血散: 3 } };
+            const sent: SillyTavern.SendingMessage[] = [];
+            (globalThis as any).generateRaw.mockImplementation(
+                async (config: GenerateRawConfig) => {
+                    sent.push(
+                        { role: 'user', content: config.user_input },
+                        { ...(config.ordered_prompts!.at(-1) as RolePrompt) }
+                    );
+                    await (globalThis as any).eventEmit(
+                        tavern_events.CHAT_COMPLETION_SETTINGS_READY,
+                        { messages: sent }
+                    );
+                    return version === '4.9.1'
+                        ? VALID_UPDATE
+                        : { content: VALID_UPDATE, reasoning: "_.set('x', 999);" };
+                }
+            );
+            await expect(
+                generateExtraModel({
+                    user_input: focus,
+                    task: buildVariablePresetRepairTask([]),
+                    incremental_repair_snapshot: snapshot,
+                })
+            ).resolves.toBe(VALID_UPDATE);
+            expect(sent[0].content).toBe(focus);
+            expect(sent[1].content).toContain(JSON.stringify(snapshot));
+            expect(sent[1].content).not.toContain('__MVU_REPAIR_');
+            expect(sent[1].content).toContain('<mvu_delivery>');
+        }
+    );
+
+    test('releases the snapshot listener even when the helper fails before dispatch', async () => {
+        const store = useDataStore();
+        store.versions.tavernhelper = '4.9.1';
+        Object.assign(store.settings.额外模型解析配置, {
+            模型来源: '自定义',
+            破限方案: '内置破限【新】',
+            应答格式: '聊天消息',
+        });
+        (globalThis as any).generateRaw.mockRejectedValueOnce(new Error('assembly failed'));
+        await expect(
+            generateExtraModel({ incremental_repair_snapshot: { hp: 70 } })
+        ).rejects.toThrow('assembly failed');
+        const config = jest.mocked(generateRaw).mock.calls[0][0];
+        const delivery = config.ordered_prompts!.at(-1) as RolePrompt;
+        const copy = { ...delivery };
+        await (globalThis as any).eventEmit(tavern_events.CHAT_COMPLETION_SETTINGS_READY, {
+            messages: [copy],
+        });
+        expect(copy).toEqual(delivery);
+    });
+
     test.each(['依次请求，失败后重试', '同时请求多次'] as const)(
         'preserves the final async validation error after %s attempts fail',
         async strategy => {
@@ -363,6 +504,73 @@ describe('invoke extra model through Pi', () => {
             expect(mockCaptureGeneratePrompt).not.toHaveBeenCalled();
             expect(mockCaptureGenerateRawPrompt).not.toHaveBeenCalled();
             expect(mockRunPiRequest).not.toHaveBeenCalled();
+        }
+    );
+
+    test('assembles the built-in variable preset without looking up a saved preset', async () => {
+        const settings = useDataStore().settings.额外模型解析配置;
+        settings.模型来源 = '与插头相同';
+        settings.破限方案 = '内置破限【新】';
+        settings.应答格式 = '聊天消息';
+        settings.随机头部 = true;
+        jest.mocked(SillyTavern.getChatCompletionModel).mockReturnValue('gemini-test');
+
+        await expect(generateExtraModel({ task: 'UPDATE_TASK' })).resolves.toBe(VALID_UPDATE);
+        expect(getPreset).not.toHaveBeenCalled();
+        const config = jest.mocked(generateRaw).mock.calls[0][0];
+        expect(config.ordered_prompts).toEqual([
+            { role: 'system', content: expect.stringContaining('你是析') },
+            { role: 'system', content: expect.stringContaining('<mvu_persona>') },
+            { role: 'system', content: expect.stringContaining('<mvu_settlement>') },
+            'world_info_before',
+            'persona_description',
+            'char_description',
+            'char_personality',
+            'scenario',
+            'world_info_after',
+            { role: 'user', content: expect.any(String) },
+            { role: 'assistant', content: expect.any(String) },
+            'chat_history',
+            { role: 'user', content: expect.any(String) },
+            { role: 'assistant', content: expect.any(String) },
+            { role: 'user', content: expect.any(String) },
+            { role: 'system', content: expect.stringContaining('<mvu_delivery>') },
+        ]);
+        expect(config.injects).toMatchObject([
+            { depth: 0, content: 'UPDATE_TASK' },
+            { depth: 2, content: '<past_observe>' },
+            { depth: 1, content: '</past_observe>' },
+        ]);
+    });
+
+    test.each(['工具调用', '格式化输出', '格式化输出(v4兼容)'] as const)(
+        'uses original built-in prompts for %s and restores the chat preset when switching back',
+        async format => {
+            const settings = configurePiSource().settings.额外模型解析配置;
+            settings.应答格式 = format;
+            if (format !== '工具调用') {
+                mockRunPiRequest.mockResolvedValue(
+                    JSON.stringify({
+                        analysis: 'ok',
+                        json_patch: [{ op: 'replace', path: '/x', value: 1 }],
+                    })
+                );
+            }
+            await generateExtraModel();
+            settings.破限方案 = '内置破限【新】';
+            await generateExtraModel();
+            const [[original], [fallback]] = mockCaptureGenerateRawPrompt.mock.calls;
+            expect(fallback.ordered_prompts).toEqual(original.ordered_prompts);
+            expect(fallback.injects).toEqual(original.injects);
+            expect(settings.破限方案).toBe('内置破限【新】');
+
+            settings.应答格式 = '聊天消息';
+            mockRunPiRequest.mockResolvedValue(VALID_UPDATE);
+            await generateExtraModel();
+            expect(mockCaptureGenerateRawPrompt.mock.calls[2][0].ordered_prompts).toContainEqual({
+                role: 'system',
+                content: expect.stringContaining('<mvu_delivery>'),
+            });
         }
     );
 
