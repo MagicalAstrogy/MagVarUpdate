@@ -11,7 +11,15 @@ import { compileRegex } from '@/util/regex';
 /** 接收时启动解析；非工具调用的自动解析在本条消息渲染后等待结果并写回。 */
 export async function onMessageReceived(
     message_id: number,
-    { force = false, signal }: { force?: boolean; signal?: AbortSignal } = {}
+    {
+        force = false,
+        signal,
+        beforeAppend,
+    }: {
+        force?: boolean;
+        signal?: AbortSignal;
+        beforeAppend?: (message: string, result: string) => void;
+    } = {}
 ) {
     if (signal?.aborted) {
         return;
@@ -53,7 +61,7 @@ export async function onMessageReceived(
             !isFunctionCallingSupported()) ||
         !(await isExtraModelSupported())
     ) {
-        if (!signal?.aborted && SillyTavern.getCurrentChatId() === chat_id) {
+        if (!beforeAppend && !signal?.aborted && SillyTavern.getCurrentChatId() === chat_id) {
             await handleVariablesInMessage(message_id);
         }
         return;
@@ -126,6 +134,7 @@ export async function onMessageReceived(
             if (!latest_message) {
                 return;
             }
+            beforeAppend?.(latest_message.message, result);
             const updated_content = latest_message.message.trimEnd() + '\n\n' + result;
             await setChatMessages([{ message_id, message: updated_content }], { refresh: 'none' });
         } else if (request_source !== '更多') {
@@ -134,7 +143,7 @@ export async function onMessageReceived(
                 tr('runtime.extraModel.updateFailedTitle')
             );
         }
-        if (isCurrentMessage()) {
+        if (isCurrentMessage() && (result !== null || !beforeAppend)) {
             await handleVariablesInMessage(message_id);
         }
     }
